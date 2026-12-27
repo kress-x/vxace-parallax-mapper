@@ -206,6 +206,12 @@ unsafe fn before(hwnd: HWND, palette: *const u8, msg: u32, lparam: isize) -> boo
     match msg {
         WM_PAINT => {
             forget_replaced(hwnd, palette);
+            if mapper::other_tileset() {
+                // To scroll, the editor moves the pixels on the window and
+                // paints only the strip that comes in. Without this, the old
+                // frame would stay between the tiles.
+                InvalidateRect(hwnd, core::ptr::null(), 0);
+            }
             false
         }
         WM_RBUTTONDOWN | WM_RBUTTONDBLCLK if mapper::tagged() => {
