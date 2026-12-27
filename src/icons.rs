@@ -33,6 +33,8 @@ pub enum Icon {
     AlignBottom,
     /// The square of nine points. See draw_anchor.
     Anchor,
+    Spray,
+    SpraySize,
     /// What the tiles make. See draw_point.
     Object,
     /// The small arrow of a button that opens something.
@@ -43,11 +45,11 @@ pub enum Icon {
     Delete,
 }
 
-const ALL: [Icon; 28] = {
+const ALL: [Icon; 30] = {
     use Icon::*;
     [
         Mode, Place, Select, Lasso, Snap, Group, Ungroup, Done, Below, Above, Blocked, Picture, AddPicture, Cover, Actual, Move, AlignLeft, AlignCenter,
-        AlignRight, AlignTop, AlignMiddle, AlignBottom, Anchor, Object, More, Map, Redo, Delete,
+        AlignRight, AlignTop, AlignMiddle, AlignBottom, Anchor, Spray, SpraySize, Object, More, Map, Redo, Delete,
     ]
 };
 

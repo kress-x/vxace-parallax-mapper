@@ -19,6 +19,8 @@
 //   as the grid allows with Snap or Shift, not both; the sprite follows the
 //   mouse until the button is released. The anchor is the middle of the brush
 //   until the user chooses another of its nine points.
+// - Spray: while the button is down, puts copies of the brush at random places
+//   in a circle around the mouse, each a sprite, see spray.rs
 // - Select: a click selects the topmost sprite under the mouse and its
 //   group, and drags the selected sprites; a drag from where no sprite is
 //   draws a rectangle, and selects the sprites whose middle is inside it
@@ -28,8 +30,8 @@
 //   of it unless the mouse moves
 // - with any tool, Ctrl selects like Select and Alt like Lasso
 // - a group's sprites are selected and moved together
-// - a right click opens a menu for the selection, but with Place it copies a
-//   map tile to the palette, as in the editor
+// - a right click opens a menu for the selection, but with Place and Spray it
+//   copies a map tile to the palette, as in the editor
 // - Reference: moves and resizes the reference images, see references.rs.
 //   They show over the map with every tool, for the user to trace.
 // The keys are in `handle_key`. Undo is for all of this and for what the
@@ -47,6 +49,7 @@ use crate::references::{self, Align, Blend, Hold, Reference, References};
 use crate::regions::{self, Cell, Marks};
 use crate::passage::{self, Table};
 use crate::shift::{self, By};
+use crate::spray::{self, Dice};
 use crate::sprites::{self, draw_order, MapSprites, Sprite};
 use crate::sys::*;
 use crate::tileset::{Info, Tile, Tilesets, TILE};
@@ -55,7 +58,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
 
 pub struct Layer {
     pub suffix: &'static str,
@@ -86,6 +89,14 @@ const KEY_L: usize = 0x4c;
 const KEY_P: usize = 0x50;
 const KEY_R: usize = 0x52;
 const KEY_S: usize = 0x53;
+/// The middle of the nine points of a brush, see ANCHOR.
+pub const MIDDLE: usize = 4;
+/// While the button is down, the spray puts a sprite each time this many
+/// milliseconds pass, and each time the mouse moves this many map pixels.
+const SPRAY_TIME: u32 = 45;
+const SPRAY_STEP: i32 = 24;
+/// The number of its timer on the map view's window.
+const SPRAY_TIMER: usize = 0x5b2a;
 /// The lasso gets a point each time the mouse moves this many map pixels.
 const LASSO_STEP: i32 = 4;
 /// How far outside its sprites a group's frame is, in map pixels.
@@ -131,9 +142,18 @@ pub enum Tool {
     /// Moves and resizes the reference images, until the user is done or
     /// chooses one of the others. The images' panel starts it.
     Reference,
+    /// Scatters what the palette has.
+    Spray,
 }
 
-const TOOLS: [Tool; 5] = [Tool::Paint, Tool::Place, Tool::Select, Tool::Lasso, Tool::Reference];
+impl Tool {
+    /// It puts the tiles selected in the palette on the map.
+    pub fn places(self) -> bool {
+        matches!(self, Tool::Place | Tool::Spray)
+    }
+}
+
+const TOOLS: [Tool; 6] = [Tool::Paint, Tool::Place, Tool::Select, Tool::Lasso, Tool::Reference, Tool::Spray];
 
 /// The tool, as its place in TOOLS.
 static TOOL: AtomicUsize = AtomicUsize::new(0);
@@ -146,7 +166,9 @@ static MODE_TOOL: AtomicUsize = AtomicUsize::new(1);
 static SNAP: AtomicBool = AtomicBool::new(false);
 /// The point of the brush that goes at the mouse, of nine, row by row from the
 /// top left one. The middle, at first.
-static ANCHOR: AtomicUsize = AtomicUsize::new(4);
+static ANCHOR: AtomicUsize = AtomicUsize::new(MIDDLE);
+/// The spray's size and spacing, see spray::Settings.
+static SPRAY: [AtomicI32; 2] = [AtomicI32::new(spray::DEFAULT.size), AtomicI32::new(spray::DEFAULT.spacing)];
 /// The open map's note has the tag.
 static TAGGED: AtomicBool = AtomicBool::new(false);
 /// This DLL is sending the editor a command, not the user.
@@ -185,6 +207,9 @@ enum Drag {
     /// with `lasso` a closed line through all the points. The sprites inside
     /// it are selected, and those in `kept`.
     Area { points: Vec<(i32, i32)>, lasso: bool, kept: Vec<usize>, units: Vec<Unit> },
+    /// The mouse sprays copies of `brush`. `last` is where the mouse was when
+    /// its moves last put one, and `placed` how many there are.
+    Spray { brush: Sprite, last: (i32, i32), placed: usize },
     /// The mouse moves the selected reference image, or a corner of it.
     Reference {
         hold: Hold,
@@ -236,6 +261,11 @@ struct Mapper {
     hovered: Option<usize>,
     /// The brush under the mouse, as the last paint drew it.
     ghost: Option<Sprite>,
+    /// The middle of the spray's circle, as the last paint drew it.
+    circle: Option<(i32, i32)>,
+    /// Where the circle shows while the panel for its size is open.
+    preview: Option<(i32, i32)>,
+    dice: Dice,
     /// The reference images of the maps opened so far.
     references: HashMap<i32, References>,
     /// What a click on the reference images would take hold of.
@@ -295,6 +325,7 @@ pub struct Status {
     pub snap: bool,
     /// See ANCHOR.
     pub anchor: usize,
+    pub spray: spray::Settings,
     pub brush: Brush,
     pub selected: usize,
     /// How many groups the selected sprites are in, and whether they are one
@@ -346,6 +377,7 @@ pub fn status() -> Status {
     let mut status = with(|m| m.status());
     (status.tool, status.snap, status.shown) = (tool(), SNAP.load(Relaxed), overlay::shown());
     status.anchor = ANCHOR.load(Relaxed);
+    status.spray = spray();
     status.blocked = overlay::SHOW_PASSAGE.load(Relaxed);
     status.tagged = TAGGED.load(Relaxed);
     let view = VIEW.load(Relaxed) as *const u8;
@@ -564,6 +596,65 @@ pub fn toggle_snap() {
 pub fn set_anchor(point: usize) {
     ANCHOR.store(point.min(8), Relaxed);
     with(|m| m.refresh_ghost());
+}
+
+pub fn spray() -> spray::Settings {
+    spray::Settings { size: SPRAY[0].load(Relaxed), spacing: SPRAY[1].load(Relaxed) }
+}
+
+pub fn set_spray(settings: spray::Settings) {
+    if settings != spray() {
+        SPRAY[0].store(settings.size.clamp(*spray::SIZE.start(), *spray::SIZE.end()), Relaxed);
+        SPRAY[1].store(settings.spacing.clamp(*spray::SPACING.start(), *spray::SPACING.end()), Relaxed);
+        overlay::redraw();
+    }
+}
+
+/// How many tiles wider `key` makes the spray's circle, if it is one of its
+/// keys.
+pub fn spray_key(key: usize) -> Option<i32> {
+    match key {
+        VK_ADD | VK_OEM_PLUS => Some(1),
+        VK_SUBTRACT | VK_OEM_MINUS => Some(-1),
+        _ => None,
+    }
+}
+
+pub fn resize_spray(by: i32) {
+    let now = spray();
+    set_spray(spray::Settings { size: now.size + by, ..now });
+}
+
+/// Shows the spray's circle in the middle of what the map view shows, or with
+/// `on` false at the mouse again.
+pub fn preview_spray(on: bool) {
+    with(|m| m.preview = if on { unsafe { view_middle(m.map_size) } } else { None });
+    overlay::redraw();
+}
+
+/// The middle of the part of a map of `map` pixels that the map view shows, in
+/// map pixels.
+unsafe fn view_middle(map: (i32, i32)) -> Option<(i32, i32)> {
+    let (hwnd, view) = (VIEW_HWND.load(Relaxed) as HWND, VIEW.load(Relaxed) as *const u8);
+    if hwnd.is_null() || view.is_null() {
+        return None;
+    }
+    let tile = tile_size(view)?;
+    let mut client = RECT::default();
+    GetClientRect(hwnd, &mut client);
+    let middle = |bar, view: i32, map: i32| {
+        let start = GetScrollPos(hwnd, bar);
+        (start + view.min(map * tile / T - start) / 2) * T / tile
+    };
+    Some((middle(SB_HORZ, client.right, map.0), middle(SB_VERT, client.bottom, map.1)))
+}
+
+/// The middle and the radius of the spray's circle, for the paint that asks.
+pub fn spray_circle() -> Option<((i32, i32), i32)> {
+    with(|m| {
+        m.circle = m.circle_point();
+        m.circle.map(|middle| (middle, spray().radius()))
+    })
 }
 
 /// Whether sprites go on the grid now, while Shift is `shift`.
@@ -1117,6 +1208,7 @@ unsafe fn handle_key(msg: &MSG) -> bool {
         // Held down, these would flicker.
         KEY_B | KEY_R if repeated && !ctrl => {}
         KEY_P if !ctrl => set_tool(Tool::Place),
+        KEY_A if !ctrl => set_tool(Tool::Spray),
         KEY_S if !ctrl => set_tool(Tool::Select),
         KEY_L if !ctrl => set_tool(Tool::Lasso),
         KEY_R if !ctrl => Command::Reference.run(),
@@ -1128,6 +1220,7 @@ unsafe fn handle_key(msg: &MSG) -> bool {
         KEY_G if ctrl => group(!shift),
         KEY_G => toggle_snap(),
         KEY_A if ctrl => select_all(),
+        VK_ADD | VK_OEM_PLUS | VK_SUBTRACT | VK_OEM_MINUS if tool() == Tool::Spray && !ctrl => resize_spray(spray_key(key).unwrap_or(0)),
         VK_ESCAPE | VK_RETURN if tool() == Tool::Reference => stop_moving_references(),
         VK_ESCAPE => {
             if !with(|m| m.deselect()) {
@@ -1277,6 +1370,9 @@ unsafe fn on_view_message(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) ->
             if with(|m| m.press(view, point, keys)) {
                 SetCapture(hwnd);
             }
+            if with(|m| m.spraying()) {
+                SetTimer(hwnd, SPRAY_TIMER, SPRAY_TIME, core::ptr::null());
+            }
             show_notice();
             Some(0)
         }
@@ -1292,6 +1388,14 @@ unsafe fn on_view_message(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) ->
                 m.refresh_ghost();
                 m.refresh_hovered();
             });
+            Some(0)
+        }
+        WM_TIMER if wparam == SPRAY_TIMER => {
+            if with(|m| m.spraying()) {
+                with(|m| m.hover.map(|point| m.spray(point, snaps(key_down(VK_SHIFT)))));
+            } else {
+                KillTimer(hwnd, SPRAY_TIMER);
+            }
             Some(0)
         }
         WM_CAPTURECHANGED => {
@@ -1625,19 +1729,20 @@ impl Mapper {
     /// The mouse cursor over the map view, a system cursor's ID.
     fn cursor(&self) -> usize {
         match &self.drag {
-            Some(Drag::Area { .. }) => IDC_CROSS,
+            Some(Drag::Area { .. } | Drag::Spray { .. }) => IDC_CROSS,
             Some(Drag::Move { .. }) => IDC_SIZEALL,
             Some(Drag::Reference { hold, .. }) => hold_cursor(*hold),
             None if self.hold.is_some() => self.hold.map_or(IDC_ARROW, hold_cursor),
             None if self.hovered.is_some() => IDC_SIZEALL,
             None if tool() == Tool::Lasso => IDC_CROSS,
             // The palette has nothing that can be placed.
-            None if tool() == Tool::Place && !self.places() => IDC_NO,
+            None if tool().places() && !self.places() => IDC_NO,
+            None if tool() == Tool::Spray => IDC_CROSS,
             None => IDC_ARROW,
         }
     }
 
-    /// True when the palette has tiles that the Place tool can place.
+    /// True when the palette has tiles that sprites hold.
     fn places(&self) -> bool {
         let view = VIEW.load(Relaxed) as *const u8;
         !view.is_null() && unsafe { palette::brush(view, self.active_tileset() != 0) }.is_some_and(|b| self.draws(&b))
@@ -1649,8 +1754,54 @@ impl Mapper {
         self.hover.filter(|_| !hidden)
     }
 
-    /// Repaints where the brush under the mouse was and where it is now.
+    /// Where the middle of the spray's circle goes, if it shows.
+    fn circle_point(&self) -> Option<(i32, i32)> {
+        if !mode() || tool() != Tool::Spray {
+            return None;
+        }
+        let selects = || unsafe { key_down(VK_CONTROL) || key_down(VK_MENU) };
+        self.preview.or(self.hover.filter(|_| self.spraying() || (self.drag.is_none() && !selects() && self.places())))
+    }
+
+    fn spraying(&self) -> bool {
+        matches!(self.drag, Some(Drag::Spray { .. }))
+    }
+
+    /// Starts to spray `brush` at `point`.
+    fn start_spray(&mut self, brush: Sprite, point: (i32, i32), snap: bool) {
+        self.dice.0 ^= unsafe { GetTickCount() } as u64;
+        self.drag = Some(Drag::Spray { brush, last: point, placed: 0 });
+        self.spray(point, snap);
+    }
+
+    /// Puts one copy of the brush somewhere in the circle around `point`, if
+    /// there is room.
+    fn spray(&mut self, point: (i32, i32), snap: bool) {
+        let Some(Drag::Spray { brush, placed, .. }) = &mut self.drag else { return };
+        let sprites = self.maps.get(&self.map_id).map_or(&[][..], |m| m.sprites.as_slice());
+        let Some(sprite) = spray::puff(&mut self.dice, brush, point, spray(), snap, self.map_size, sprites) else { return };
+        *placed += 1;
+        if *placed == 1 {
+            // The whole stroke is one step of undo.
+            self.record_objects();
+        }
+        unsafe { invalidate(Some(sprite.rect())) };
+        self.map().sprites.push(sprite);
+        mark_modified();
+    }
+
+    /// Repaints where the spray's circle was and where it is now.
+    fn refresh_circle(&self) {
+        let reach = spray().radius() + LINE_MARGIN;
+        for (x, y) in self.circle.into_iter().chain(self.circle_point()) {
+            unsafe { invalidate(Some((x - reach, y - reach, 2 * reach, 2 * reach))) };
+        }
+    }
+
+    /// Repaints where the brush under the mouse, or the circle, was and where
+    /// it is now.
     fn refresh_ghost(&mut self) {
+        self.refresh_circle();
         unsafe {
             invalidate(self.ghost.as_ref().map(Sprite::rect));
             let view = VIEW.load(Relaxed) as *const u8;
@@ -1778,6 +1929,14 @@ impl Mapper {
                 self.drag_reference(point, snap);
                 return true;
             }
+            Some(Drag::Spray { last, .. }) => {
+                if (point.0 - last.0).abs().max((point.1 - last.1).abs()) >= SPRAY_STEP {
+                    *last = point;
+                    self.spray(point, snap);
+                }
+                self.refresh_circle();
+                return true;
+            }
             Some(Drag::Area { points, lasso, kept, units }) => {
                 let (first, last) = (points[0], points[points.len() - 1]);
                 if *lasso {
@@ -1824,6 +1983,9 @@ impl Mapper {
         match self.drag.take() {
             None => return false,
             Some(Drag::Reference { moved: true, .. }) => self.save_references(),
+            Some(Drag::Spray { placed: 0, .. }) => {
+                self.note = Some(("No room left here. Less spacing fits more objects".into(), unsafe { GetTickCount() }));
+            }
             Some(Drag::Move { anchor, moved: false, deselect: true, .. }) if done => {
                 let unit = self.maps.get(&self.map_id).map(|m| unit_of(&m.sprites, anchor)).unwrap_or_default();
                 let selection = self.selected.iter().copied().filter(|i| !unit.contains(i)).collect();
@@ -1890,6 +2052,10 @@ impl Mapper {
         };
         let (x, y) = place_at(point, (brush.width, brush.height), ANCHOR.load(Relaxed), snaps(keys.shift));
         let sprite = Sprite { x, y, width: brush.width, height: brush.height, group: 0, tileset, tiles: brush.tiles };
+        if tool() == Tool::Spray {
+            self.start_spray(sprite, point, snaps(keys.shift));
+            return true;
+        }
         let rect = sprite.rect();
         self.record_objects();
         let map = self.map();
@@ -2304,7 +2470,7 @@ fn in_area((x, y): (f64, f64), points: &[(i32, i32)], lasso: bool) -> bool {
 /// The top left corner of a brush of `width` by `height` tiles placed with the
 /// mouse at (`x`, `y`): its point `anchor` is there, or with `snap` as near as
 /// the grid allows. See ANCHOR.
-fn place_at((x, y): (i32, i32), (width, height): (usize, usize), anchor: usize, snap: bool) -> (i32, i32) {
+pub fn place_at((x, y): (i32, i32), (width, height): (usize, usize), anchor: usize, snap: bool) -> (i32, i32) {
     // 0 is the start of a side, 1 its middle and 2 its end.
     let (across, down) = (anchor as i32 % 3, anchor as i32 / 3);
     let (left, top) = (x - width as i32 * T * across / 2, y - height as i32 * T * down / 2);
@@ -2829,6 +2995,39 @@ mod tests {
         assert_eq!(groups(&m), [0, 0, 0]);
         m.undo(true);
         assert_eq!(groups(&m), joined);
+    }
+
+    #[test]
+    fn a_stroke_of_the_spray_undoes_as_one() {
+        let mut m = mapper(&[(0, 0, 0)]);
+        m.map_size = (640, 480);
+        let brush = Sprite { x: 0, y: 0, width: 2, height: 2, group: 0, tileset: 0, tiles: vec![[0, 0, 1]; 4] };
+        m.start_spray(brush, (100, 240), false);
+        for x in (100..=540).step_by(20) {
+            unsafe { m.mouse_move(core::ptr::null_mut(), (x, 240), false) };
+        }
+        assert!(m.release(true));
+        let sprayed = places(&m);
+        // All along the stroke, whose circle is 160 pixels wide.
+        assert!(sprayed[1..].iter().any(|p| p.0 < 200) && sprayed.iter().any(|p| p.0 > 380), "{sprayed:?}");
+        m.undo(true);
+        assert_eq!(places(&m), [(0, 0)]);
+        assert_eq!(m.status().note, Some(format!("Undone: placed {}", objects(sprayed.len() - 1))));
+        m.undo(false);
+        assert_eq!(places(&m), sprayed);
+    }
+
+    #[test]
+    fn a_spray_with_no_room_says_so_and_leaves_nothing_to_undo() {
+        let mut m = mapper(&[(0, 0, 0)]);
+        m.map_size = (640, 480);
+        let brush = m.maps[&1].sprites[0].clone();
+        // Off the map.
+        m.start_spray(brush, (-900, 0), false);
+        m.release(true);
+        assert!(m.status().note.is_some_and(|n| n.starts_with("No room")));
+        assert!(!m.undo(true));
+        assert_eq!(places(&m), [(0, 0)]);
     }
 
     #[test]

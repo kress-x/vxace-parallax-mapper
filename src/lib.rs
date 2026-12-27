@@ -33,6 +33,8 @@ mod references;
 mod regions;
 mod ruby;
 mod shift;
+mod spray;
+mod spray_panel;
 mod sprites;
 mod sys;
 mod tileset;
@@ -111,6 +113,7 @@ pub unsafe extern "C" fn RGSSInitialize3(_module: HMODULE) -> usize {
         toolbar::install();
         palette_view::install();
         reference_panel::install();
+        spray_panel::install();
         help::install();
     }
     result

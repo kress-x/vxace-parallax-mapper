@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 const CLASS_NAME: &str = "VxAceParallaxMapperHelp";
 const TITLE: &str = "How to use the parallax mapper";
 const WIDTH: i32 = 780;
-const HEIGHT: i32 = 596;
+const HEIGHT: i32 = 623;
 const MARGIN: i32 = 22;
 const COLUMN: i32 = (WIDTH - 3 * MARGIN) / 2;
 const ROW: i32 = 23;
@@ -29,6 +29,7 @@ const LEFT: &[Row] = &[
     Row::Tool(Icon::Map, "Map", "[F5]", "The editor's drawing tools"),
     Row::Tool(Icon::Mode, "Parallax", "[F8]", "Objects anywhere, with these tools:"),
     Row::Tool(Icon::Place, "Place", "[P]", "Puts the palette's tiles anywhere"),
+    Row::Tool(Icon::Spray, "Spray", "[A]", "Hold the button to scatter them"),
     Row::Tool(Icon::Select, "Select", "[S]", "Click, or drag a rectangle"),
     Row::Tool(Icon::Lasso, "Lasso", "[L]", "Or [Alt+Drag] with any tool"),
     Row::Title("Selecting objects"),
@@ -60,6 +61,7 @@ const NOTES: &[(Icon, &str)] = &[
     (Icon::Above, "Tiles with the star in the tileset's passage settings go above the player, and the others below. Tiles with the X block."),
     (Icon::Place, "Tiles from another tileset: choose it with the arrow beside the palette's E tab. The map keeps its own tileset, which Map mode shows."),
     (Icon::Anchor, "The square of nine points chooses which point of an object goes at the mouse when you place it."),
+    (Icon::SpraySize, "The last tool button sets how wide the spray is and how far apart its objects are. On the map, + and - change its size."),
     (Icon::Delete, "To leave tiles out of the selection, right-click or right-drag them in the palette. Do it again to put them back."),
     (Icon::Blocked, "Blocked cells become region 19, which stops the player. When a cell is free again, the region you painted there comes back."),
     (Icon::Done, "The tile with a ring after region 63 keeps objects from blocking the cell. Painting the gray tile or another region takes that back."),

@@ -14,6 +14,8 @@ pub enum Command {
     Snap,
     /// Chooses which point of the tiles goes at the mouse.
     Anchor,
+    /// Opens the panel for the size of the spray.
+    SpraySize,
     Group,
     Ungroup,
     SelectAll,
@@ -43,13 +45,15 @@ const fn info(command: Command, icon: Option<Icon>, name: &'static str, key: &'s
     Info { command, icon, name, key, about }
 }
 
-pub const COMMANDS: [Info; 17] = [
+pub const COMMANDS: [Info; 19] = [
     info(Command::Mode, Some(Icon::Mode), "Parallax Mode", "F8", "Put tiles anywhere on the map, off the grid, and have them block the player."),
     info(Command::Tool(Tool::Place), Some(Icon::Place), "Place", "P", "Puts the tiles selected in the palette anywhere on the map, as one object."),
+    info(Command::Tool(Tool::Spray), Some(Icon::Spray), "Spray", "A", "Scatters the tiles selected in the palette in a circle, each copy an object.\nHold the button for more."),
     info(Command::Tool(Tool::Select), Some(Icon::Select), "Select", "S", "Click an object to select it and drag to move it.\nDrag from empty ground for a rectangle."),
     info(Command::Tool(Tool::Lasso), Some(Icon::Lasso), "Lasso", "L", "Draw a line around the objects to select. Alt+drag does it with any tool."),
     info(Command::Snap, Some(Icon::Snap), "Snap to Grid", "G", "What you place or move lines up with the map's grid.\nHold Shift to do the opposite."),
     info(Command::Anchor, Some(Icon::Anchor), "Anchor...", "", "Chooses which point of the object goes at the mouse when you place it."),
+    info(Command::SpraySize, Some(Icon::SpraySize), "Spray Size...", "", "How wide the circle is, and how far apart the objects are."),
     info(Command::Group, Some(Icon::Group), "Group", "Ctrl+G", "Joins the selected objects, so that they are selected and moved together."),
     info(Command::Ungroup, Some(Icon::Ungroup), "Ungroup", "Ctrl+Shift+G", "Makes the selected group separate objects again."),
     info(Command::SelectAll, None, "Select All", "Ctrl+A", ""),
@@ -103,6 +107,11 @@ impl Command {
                 mapper::set_tool(Tool::Place);
                 toolbar::update();
                 return toolbar::choose_anchor();
+            }
+            Command::SpraySize => {
+                mapper::set_tool(Tool::Spray);
+                toolbar::update();
+                return toolbar::open_spray_panel();
             }
             Command::Group => mapper::group(true),
             Command::Ungroup => mapper::group(false),

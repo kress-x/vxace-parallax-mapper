@@ -256,7 +256,7 @@ unsafe fn after(hwnd: HWND, palette: *const u8, msg: u32) {
     }
     if msg == WM_LBUTTONDOWN {
         mapper::stop_moving_references();
-        if mapper::mode() {
+        if mapper::mode() && !mapper::tool().places() {
             // The user picks tiles to place them.
             mapper::set_tool(Tool::Place);
         }
@@ -329,7 +329,7 @@ unsafe fn show_buffer(hwnd: HWND, screen: HDC) {
 /// How many of the palette's top rows have autotiles, while those cannot be
 /// placed. Another tileset does not show its autotiles at all.
 unsafe fn dark_rows(palette: *const u8) -> i32 {
-    let placing = mapper::mode() && mapper::tool() == Tool::Place && !mapper::other_tileset();
+    let placing = mapper::mode() && mapper::tool().places() && !mapper::other_tileset();
     if placing && palette::size(palette).is_some() && palette::shown_tab(palette) == 0 { mapper::autotile_rows() } else { 0 }
 }
 

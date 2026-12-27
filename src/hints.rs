@@ -30,7 +30,7 @@ pub fn text(s: &Status) -> String {
         add(grid);
     } else if s.selecting {
         add(&format!("{} selected", objects(s.selected)));
-    } else if s.tool == Tool::Place {
+    } else if s.tool.places() {
         match s.brush {
             Brush::Autotile => add("Autotiles only go on the grid. F5: paint them in Map mode"),
             Brush::Region => add("F5: back to the tiles"),
@@ -38,9 +38,14 @@ pub fn text(s: &Status) -> String {
             Brush::Tiles(w, h) => {
                 let from = if s.other_tileset { format!(" from {}", s.tileset) } else { String::new() };
                 let tiles = if w * h == 1 { "1 tile".into() } else { format!("{w} \u{d7} {h} tiles") };
-                add(&format!("Placing {tiles}{from}"));
+                if s.tool == Tool::Spray {
+                    add(&format!("Spraying {tiles}{from}"));
+                    add(&format!("Size {}: + and - change it", s.spray.size));
+                } else {
+                    add(&format!("Placing {tiles}{from}"));
+                }
                 add(grid);
-                if s.selected > 0 {
+                if s.tool == Tool::Place && s.selected > 0 {
                     add("Arrows: move the last one");
                 }
                 add("Ctrl+click: select an object");
@@ -97,6 +102,9 @@ mod tests {
         assert!(!text(&Status { brush: Brush::Tiles(1, 1), ..placing.clone() }).contains("leave it out"));
         assert!(text(&Status { shown: (false, false), ..placing.clone() }).starts_with("Both layers are hidden"));
         assert!(text(&Status { shown: (false, true), ..placing.clone() }).starts_with("Placing"));
+        let spraying = Status { tool: Tool::Spray, ..placing.clone() };
+        assert!(text(&spraying).starts_with("Spraying 3 \u{d7} 5 tiles   |   Size 5: + and - change it   |   Shift: on the grid"));
+        assert!(text(&Status { brush: Brush::None, ..spraying }).starts_with("Select tiles"));
         assert!(text(&Status { brush: Brush::Autotile, ..placing }).contains("F5"));
         let two = Status { tool: Tool::Select, selected: 2, ..shown };
         assert!(text(&two).starts_with("2 objects   |   Ctrl+G: group"));

@@ -285,6 +285,44 @@ impl Canvas {
     }
 }
 
+/// Left, top, width and height.
+pub type Area = (i32, i32, i32, i32);
+
+/// How a button looks.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Face {
+    Plain,
+    Over,
+    /// Its menu is open.
+    Open,
+    Down,
+}
+
+pub fn button(c: &mut Canvas, (x, y, w, h): Area, face: Face) {
+    let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
+    let (from, to, edge) = match face {
+        Face::Plain => (0xffffff, 0xe8f0fc, 0x9db9de),
+        Face::Over => (0xfff4dc, 0xffe3ab, 0xdcb679),
+        Face::Open => (0xffe9c0, 0xffd694, 0xcf9f55),
+        Face::Down => (0xf9a94a, 0xfdc57f, 0xb06f27),
+    };
+    c.round_rect(x, y, w, h, 3.0, from, to);
+    c.round_frame(x, y, w, h, 3.0, edge);
+}
+
+/// Draws a bar that the mouse slides, filled up to `part` of its width, with
+/// its name and value on it.
+pub fn bar(c: &mut Canvas, area: Area, name: &str, value: &str, part: f32, over: bool) {
+    button(c, area, if over { Face::Over } else { Face::Plain });
+    let (x, y, w, h) = area;
+    let (left, top, wide, high) = (x as f32 + 1.0, y as f32 + 1.0, w as f32 - 2.0, h as f32 - 2.0);
+    c.round_rect(left, top, wide, high, 2.0, 0xffffff, 0xffffff);
+    c.round_rect(left, top, (wide * part).floor().max(4.0), high, 2.0, 0xd3e6fc, 0xa2c8f4);
+    let middle = y + h / 2;
+    c.text(x + 9, middle, name, Font::Normal, TEXT);
+    c.text(x + w - 9 - c.text_width(value, Font::Normal), middle, value, Font::Normal, TEXT);
+}
+
 const KEY_PAD: i32 = 5;
 const KEY_GAP: i32 = 3;
 

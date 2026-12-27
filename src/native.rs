@@ -14,7 +14,8 @@ const MAP_MODE: u32 = 6012;
 pub const REGION_MODE: u32 = 6014;
 /// The first of the editor's five drawing tools, which share a handler.
 const PENCIL: u32 = 6021;
-const DRAWING_TOOLS: u32 = 5;
+pub const DRAWING_TOOLS: u32 = 5;
+pub const LAST_DRAWING_TOOL: u32 = PENCIL + DRAWING_TOOLS - 1;
 pub const UNDO: u32 = 57643;
 /// The last of the editor's zooms.
 pub const ZOOM_1_8: u32 = 6034;
@@ -215,15 +216,17 @@ unsafe fn rect(button: *mut u8) -> *mut RECT {
     button.add(BUTTON_RECT) as *mut RECT
 }
 
-/// Moves the buttons after the one at `place` `width` pixels to the right,
-/// unless they are there. The editor puts them back when it lays the bar out.
-/// Returns where the free space is.
+/// Moves the buttons after the one at `place`, so that `width` pixels are free
+/// before them. The editor puts them back when it lays the bar out. Returns
+/// where the free space is.
 unsafe fn open_gap(bar: *const u8, buttons: &[*mut u8], place: usize, width: i32) -> Option<i32> {
     let (left, after) = ((*rect(*buttons.get(place)?)).right, &buttons[place + 1..]);
-    if (*rect(*after.first()?)).left == left {
-        // Buttons that do not fit in the bar have an empty one.
-        for r in after.iter().map(|&b| rect(b)).filter(|&r| (*r).right > (*r).left) {
-            ((*r).left, (*r).right) = ((*r).left + width, (*r).right + width);
+    let by = width - ((*rect(*after.first()?)).left - left);
+    // Buttons that do not fit in the bar have an empty rectangle.
+    let fits = |r: &*mut RECT| (**r).right > (**r).left;
+    if by != 0 && fits(&rect(after[0])) {
+        for r in after.iter().map(|&b| rect(b)).filter(fits) {
+            ((*r).left, (*r).right) = ((*r).left + by, (*r).right + by);
         }
         InvalidateRect(window_of(bar), core::ptr::null(), 1);
     }

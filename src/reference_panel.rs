@@ -10,7 +10,7 @@ use crate::menu::{self, End, Entry};
 use crate::references::{Align, Blend, OPACITY};
 use crate::sys::*;
 use crate::toolbar;
-use crate::ui::{self, add_tips, register, Canvas, Font};
+use crate::ui::{self, add_tips, button, register, Area, Canvas, Face, Font};
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
@@ -67,9 +67,6 @@ enum Part {
     /// Takes the selected image off the map.
     Remove,
 }
-
-/// Left, top, width and height.
-type Area = (i32, i32, i32, i32);
 
 struct Layout {
     parts: Vec<(Part, Area)>,
@@ -224,14 +221,7 @@ fn render(images: &[Image], look: &Look, hover: Option<Part>, pressed: Option<Pa
                 icons::draw(&mut c, Icon::More, x + w - 20, icon_y, true);
             }
             Part::Opacity => {
-                button(&mut c, area, if over { Face::Over } else { Face::Plain });
-                let (left, top, wide, high) = (x as f32 + 1.0, y as f32 + 1.0, w as f32 - 2.0, h as f32 - 2.0);
-                c.round_rect(left, top, wide, high, 2.0, 0xffffff, 0xffffff);
-                let filled = (w - 2) * look.opacity as i32 / 100;
-                c.round_rect(left, top, filled.max(4) as f32, high, 2.0, 0xd3e6fc, 0xa2c8f4);
-                c.text(x + 9, middle, "Opacity", Font::Normal, ui::TEXT);
-                let percent = format!("{}%", look.opacity);
-                c.text(x + w - 9 - c.text_width(&percent, Font::Normal), middle, &percent, Font::Normal, ui::TEXT);
+                ui::bar(&mut c, area, "Opacity", &format!("{}%", look.opacity), look.opacity as f32 / 100.0, over);
             }
             Part::Image(i) => {
                 if look.selected == Some(i) || over {
@@ -270,28 +260,6 @@ fn render(images: &[Image], look: &Look, hover: Option<Part>, pressed: Option<Pa
 /// The button in the last row for `part`.
 fn info(part: Part) -> Option<(Part, Icon, &'static str)> {
     BUTTONS.into_iter().flatten().chain([REMOVE]).find(|b| b.0 == part)
-}
-
-/// How a button looks.
-#[derive(Clone, Copy, PartialEq)]
-enum Face {
-    Plain,
-    Over,
-    /// Its menu is open.
-    Open,
-    Down,
-}
-
-fn button(c: &mut Canvas, (x, y, w, h): Area, face: Face) {
-    let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
-    let (from, to, edge) = match face {
-        Face::Plain => (0xffffff, 0xe8f0fc, 0x9db9de),
-        Face::Over => (0xfff4dc, 0xffe3ab, 0xdcb679),
-        Face::Open => (0xffe9c0, 0xffd694, 0xcf9f55),
-        Face::Down => (0xf9a94a, 0xfdc57f, 0xb06f27),
-    };
-    c.round_rect(x, y, w, h, 3.0, from, to);
-    c.round_frame(x, y, w, h, 3.0, edge);
 }
 
 fn layout_now() -> Layout {

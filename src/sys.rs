@@ -282,6 +282,10 @@ pub const VK_UP: usize = 0x26;
 pub const VK_RIGHT: usize = 0x27;
 pub const VK_DOWN: usize = 0x28;
 pub const VK_DELETE: usize = 0x2e;
+pub const VK_ADD: usize = 0x6b;
+pub const VK_SUBTRACT: usize = 0x6d;
+pub const VK_OEM_PLUS: usize = 0xbb;
+pub const VK_OEM_MINUS: usize = 0xbd;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -348,6 +352,7 @@ extern "system" {
     pub fn DispatchMessageW(msg: *const MSG) -> isize;
     pub fn PostQuitMessage(code: i32);
     pub fn SetTimer(hwnd: HWND, id: usize, time: u32, proc: *const c_void) -> usize;
+    pub fn KillTimer(hwnd: HWND, id: usize) -> BOOL;
     pub fn GetForegroundWindow() -> HWND;
     pub fn GetCursorPos(point: *mut POINT) -> BOOL;
     pub fn IsWindowVisible(hwnd: HWND) -> BOOL;

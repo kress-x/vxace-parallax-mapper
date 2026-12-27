@@ -32,15 +32,17 @@ const SHADOW: [u32; 3] = [0x9bb1cd, 0xa8c1e0, 0xb6d0f2];
 const SHADOW_TOP: i32 = 4;
 
 /// The menu, where None is a line.
-const MENU: [Option<Command>; 20] = [
+const MENU: [Option<Command>; 22] = [
     Some(Command::Mode),
     None,
     Some(Command::Tool(Tool::Place)),
+    Some(Command::Tool(Tool::Spray)),
     Some(Command::Tool(Tool::Select)),
     Some(Command::Tool(Tool::Lasso)),
     None,
     Some(Command::Snap),
     Some(Command::Anchor),
+    Some(Command::SpraySize),
     Some(Command::Group),
     Some(Command::Ungroup),
     Some(Command::SelectAll),

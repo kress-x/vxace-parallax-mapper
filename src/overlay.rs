@@ -213,6 +213,8 @@ struct Paint {
     outlines: Vec<Outline>,
     /// A closed line through these map pixels, the lasso being drawn.
     lasso: Vec<(i32, i32)>,
+    /// The middle and the radius of the spray's circle, in map pixels.
+    circle: Option<((i32, i32), i32)>,
     /// Whether the mapper's tiles block each cell of the map, row by row, when
     /// the passage view is on.
     passage: Option<Vec<bool>>,
@@ -383,6 +385,7 @@ unsafe fn prepare(view: *mut u8) -> Option<Paint> {
         if read && tagged {
             crate::mapper::read_tilesets();
         }
+        let circle = crate::mapper::spray_circle();
         // A stable sort: the mapper's sprites keep their order in each layer.
         items.sort_by_key(|i| (i.depth, i.id));
         // After items, which finds the brush under the mouse.
@@ -391,8 +394,8 @@ unsafe fn prepare(view: *mut u8) -> Option<Paint> {
         if let Some([(x, y), _, (right, bottom), _]) = corners {
             outlines.push(Outline { x, y, width: right - x, height: bottom - y, kind: OutlineKind::Reference });
         }
-        let shows = !items.is_empty() || !references.is_empty() || !outlines.is_empty() || !lasso.is_empty() || passage.is_some() || open.contains(&true);
-        shows.then_some(Paint { open, map_size: state.map_size, items, references, handles, outlines, lasso, passage })
+        let shows = !items.is_empty() || !references.is_empty() || !outlines.is_empty() || !lasso.is_empty() || circle.is_some() || passage.is_some() || open.contains(&true);
+        shows.then_some(Paint { open, map_size: state.map_size, items, references, handles, outlines, lasso, circle, passage })
     })
 }
 
@@ -556,6 +559,22 @@ impl Paint {
                 for map_x in left.max(x - HANDLE)..right.min(x + HANDLE) {
                     let edge = (map_x - x).min(map_y - y) == -HANDLE || (map_x - x).max(map_y - y) == HANDLE - 1;
                     *at(map_x, map_y) = if edge { REFERENCE_COLOR } else { 0xffff_ffff };
+                }
+            }
+        }
+        if let Some(((cx, cy), radius)) = self.circle {
+            let (cx, cy, r) = (cx as f32 / scale as f32, cy as f32 / scale as f32, radius as f32 / scale as f32);
+            // An even number, so that the last dash and the first differ.
+            let dashes = (core::f32::consts::TAU * r / 8.0).round().max(2.0) * 2.0;
+            for map_y in top..bottom {
+                for map_x in left..right {
+                    let (dx, dy) = (map_x as f32 + 0.5 - cx, map_y as f32 + 0.5 - cy);
+                    let cover = (OUTLINE as f32 / 2.0 + 0.5 - (dx.hypot(dy) - r).abs()).clamp(0.0, 1.0);
+                    if cover > 0.0 {
+                        let dash = (dy.atan2(dx) / core::f32::consts::TAU + 0.5) * dashes;
+                        let color = if dash as i32 % 2 == 0 { 0xffffff } else { 0x000000 };
+                        blend(core::slice::from_raw_parts_mut(at(map_x, map_y), 1), &[tint(color, (cover * 255.0) as u8)], 255, 0);
+                    }
                 }
             }
         }

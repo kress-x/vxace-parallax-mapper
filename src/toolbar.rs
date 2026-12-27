@@ -1,7 +1,8 @@
 // The mapper's buttons on the editor's toolbar, each among those it is like:
 // Redo after Undo, the parallax mode after the Map, Event and Region modes,
 // and what shows and hides things after the zooms. While the parallax mode is
-// on, its tools take the place of the editor's five drawing tools.
+// on, its tools take the place of the editor's five drawing tools. They are one
+// more, so the buttons after them move to the right.
 //
 // They are windows of this DLL placed on the toolbar: the toolbar's own
 // buttons are saved to the registry, which the Steam editor shares, so none
@@ -66,7 +67,7 @@ enum Strip {
     Redo,
     Mode,
     View,
-    /// Over the editor's drawing tools, and as wide.
+    /// Over the editor's drawing tools.
     Tools,
 }
 
@@ -84,12 +85,13 @@ impl Strip {
                     // Each click makes one object, so there is nothing to
                     // group.
                     Tool::Place => Command::Anchor,
+                    Tool::Spray => Command::SpraySize,
                     // One button groups or ungroups, whichever the selection
                     // allows.
                     _ if s.groups > 0 && !s.can_group() => Command::Ungroup,
                     _ => Command::Group,
                 };
-                vec![Command::Tool(Tool::Place), Command::Tool(Tool::Select), Command::Tool(Tool::Lasso), Command::Snap, last]
+                vec![Command::Tool(Tool::Place), Command::Tool(Tool::Spray), Command::Tool(Tool::Select), Command::Tool(Tool::Lasso), Command::Snap, last]
             }
         }
     }
@@ -145,14 +147,16 @@ fn render(strip: Strip, height: i32, s: &Status, hover: Option<Command>, pressed
         }
         if command == Command::Anchor {
             icons::draw_anchor(&mut c, s.anchor, x + ICON_PAD, ICON_PAD, on);
+        } else {
+            let icon = command.info().icon.unwrap_or(Icon::More);
+            icons::draw(&mut c, icon, x + if w == ARROW_W { 0 } else { ICON_PAD }, ICON_PAD, on);
+        }
+        if [Command::Anchor, Command::SpraySize].contains(&command) {
             // A corner that says that it opens something.
             for row in 0..4 {
                 c.fill(x + w - 3 - row, BUTTON_H - 6 + row, row + 1, 1, 0x1e395b);
             }
-            continue;
         }
-        let icon = command.info().icon.unwrap_or(Icon::More);
-        icons::draw(&mut c, icon, x + if w == ARROW_W { 0 } else { ICON_PAD }, ICON_PAD, on);
     }
     c
 }
@@ -274,10 +278,11 @@ unsafe extern "system" fn toolbar_proc(hwnd: HWND, msg: u32, wparam: usize, lpar
 
 /// Puts the strips where they go among the editor's buttons.
 unsafe fn arrange() {
-    let after = [(native::UNDO, Strip::Redo), (native::REGION_MODE, Strip::Mode), (native::ZOOM_1_8, Strip::View)];
-    let Some((lefts, tools)) = native::make_room(after.map(|(id, strip)| (id, strip.width()))) else { return };
+    let more_tools = if mapper::mode() { Strip::Tools.width() - native::DRAWING_TOOLS as i32 * BUTTON_W } else { 0 };
+    let gaps = [(native::UNDO, Strip::Redo.width()), (native::REGION_MODE, Strip::Mode.width()), (native::LAST_DRAWING_TOOL, more_tools), (native::ZOOM_1_8, Strip::View.width())];
+    let Some(([redo, mode, _, view], tools)) = native::make_room(gaps) else { return };
     let toolbar = TOOLBAR.load(Relaxed) as HWND;
-    let strips = after.into_iter().map(|a| a.1).zip(lefts).chain([(Strip::Tools, tools)]);
+    let strips = [(Strip::Redo, redo), (Strip::Mode, mode), (Strip::View, view), (Strip::Tools, tools)];
     for (window, left) in strips.map(|(strip, left)| (strip.window(), left)) {
         if native::left_of(window, toolbar) != left {
             SetWindowPos(window, core::ptr::null_mut(), left, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -294,8 +299,12 @@ pub fn update() {
     let status = mapper::status();
     unsafe {
         native::write_status(GetAncestor(toolbar, GA_ROOT), &crate::hints::text(&status));
-        if LAST.with(|last| last.borrow_mut().replace(status.clone())).as_ref() == Some(&status) {
+        let last = LAST.with(|last| last.borrow_mut().replace(status.clone()));
+        if last.as_ref() == Some(&status) {
             return;
+        }
+        if last.is_some_and(|last| last.mode() != status.mode()) {
+            arrange();
         }
         ShowWindow(Strip::Tools.window(), if status.mode() { SW_SHOWNA } else { SW_HIDE });
         for strip in STRIPS {
@@ -365,6 +374,11 @@ unsafe fn handle(hwnd: HWND, msg: u32, lparam: isize) -> Option<isize> {
                     open_reference_panel();
                 }
             }
+            Some(Command::SpraySize) => {
+                if Command::SpraySize.enabled(&mapper::status()) && !crate::spray_panel::just_closed() {
+                    open_spray_panel();
+                }
+            }
             Some(Command::Anchor) => {
                 if Command::Anchor.enabled(&mapper::status()) {
                     choose_anchor();
@@ -415,11 +429,22 @@ pub unsafe fn choose_anchor() {
 
 /// Opens the panel for the reference images under their button.
 pub unsafe fn open_reference_panel() {
-    let window = Strip::View.window();
-    if let Some((_, x, _)) = Strip::View.buttons(&mapper::status()).into_iter().find(|b| b.0 == Command::Reference) {
+    open_under(Strip::View, Command::Reference, |frame, corner| crate::reference_panel::open(frame, corner));
+}
+
+/// Opens the panel for the size of the spray under its button.
+pub unsafe fn open_spray_panel() {
+    open_under(Strip::Tools, Command::SpraySize, |frame, corner| crate::spray_panel::open(frame, corner));
+}
+
+/// Calls `open` with the main window and the bottom left corner of the button
+/// `command` of `strip` on the screen.
+unsafe fn open_under(strip: Strip, command: Command, open: impl FnOnce(HWND, POINT)) {
+    let window = strip.window();
+    if let Some((_, x, _)) = strip.buttons(&mapper::status()).into_iter().find(|b| b.0 == command) {
         let mut corner = POINT { x, y: BUTTON_H };
         ClientToScreen(window, &mut corner);
-        crate::reference_panel::open(GetAncestor(window, GA_ROOT), corner);
+        open(GetAncestor(window, GA_ROOT), corner);
     }
 }
 
@@ -433,11 +458,10 @@ mod tests {
 
     #[test]
     fn the_buttons_never_change_how_much_space_they_take() {
-        // The editor's five drawing tools.
-        assert_eq!(Strip::Tools.width(), 5 * BUTTON_W);
+        assert_eq!(Strip::Tools.width(), 6 * BUTTON_W);
         assert_eq!((Strip::Redo.width(), Strip::Mode.width(), Strip::View.width()), (26, 26, 8 + 4 * 26 + 15));
         let group = Status { groups: 1, whole_group: true, ..selecting() };
-        for s in [selecting(), group, Status { tool: Tool::Reference, ..selecting() }] {
+        for s in [selecting(), group, Status { tool: Tool::Spray, ..selecting() }, Status { tool: Tool::Reference, ..selecting() }] {
             for strip in STRIPS {
                 assert_eq!(strip.buttons(&s).last().map(|b| b.1 + b.2), Some(strip.width()));
             }
@@ -449,6 +473,7 @@ mod tests {
         let last = |s: Status| Strip::Tools.commands(&s).pop();
         assert_eq!(last(selecting()), Some(Command::Group));
         assert_eq!(last(Status { tool: Tool::Place, ..selecting() }), Some(Command::Anchor));
+        assert_eq!(last(Status { tool: Tool::Spray, ..selecting() }), Some(Command::SpraySize));
         assert_eq!(last(Status { groups: 1, whole_group: true, ..selecting() }), Some(Command::Ungroup));
         // A group and another object can still become one group.
         assert_eq!(last(Status { groups: 1, selected: 3, ..selecting() }), Some(Command::Group));
@@ -471,6 +496,7 @@ mod tests {
             (Status { tagged: false, ..paint.clone() }, Some(Command::Mode)),
             (Status { tool: Tool::Place, references: 1, references_shown: true, ..paint.clone() }, Some(Command::ReferencePanel)),
             (Status { tool: Tool::Select, selected: 3, groups: 1, whole_group: true, can_redo: true, ..paint.clone() }, None),
+            (Status { tool: Tool::Spray, ..paint.clone() }, None),
             (Status { tool: Tool::Lasso, selected: 2, blocked: true, snap: true, ..paint }, Some(Command::Group)),
         ];
         for (i, (status, hover)) in rows.into_iter().enumerate() {

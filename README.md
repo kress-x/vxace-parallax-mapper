@@ -44,7 +44,7 @@ After the zoom buttons come four that show and hide the layers below the player,
 ## Place tiles
 
 1. Select tiles in the tileset palette, as you would to paint them.
-2. Click the map. The center of the tiles goes where the mouse is, and they follow it until you release the button. The fifth tool button, a square of nine points, chooses another point of the tiles, such as a corner. The choice lasts until the editor closes.
+2. Click the map. The center of the tiles goes where the mouse is, and they follow it until you release the button. The last tool button, a square of nine points, chooses another point of the tiles, such as a corner. The choice lasts until the editor closes.
 3. Save the project.
 
 What one click places is an object. Parallax mode has these tools:
@@ -52,24 +52,26 @@ What one click places is an object. Parallax mode has these tools:
 | Tool | Key | A click on the map |
 |------|-----|--------------------|
 | Place | P | places the tiles selected in the palette |
+| Spray | A | [scatters copies](#spray-objects) of the tiles selected in the palette |
 | Select | S | selects the object under the mouse; drag to move it, or drag from empty ground to select with a rectangle |
 | Lasso | L, or Alt+drag with any tool | drag to draw a line around the objects to select |
 
-Selecting tiles in the palette goes from Select or Lasso to Place.
+Selecting tiles in the palette goes from Select or Lasso to Place. With Spray, it stays on Spray.
 
 | Input | Does |
 |-------|------|
 | Shift+click | adds an object to the selection, or takes it out |
 | Ctrl+click | selects like Select, with any tool |
 | Ctrl+A | selects all objects |
-| Right click | opens a menu for the selection; with Place, copies a map tile to the palette, as usual |
+| Right click | opens a menu for the selection; with Place or Spray, copies a map tile to the palette, as usual |
 | Arrows | move the selection one pixel, or one tile with Shift |
 | Ctrl+G, Ctrl+Shift+G | group the selection, ungroup it |
 | Delete | deletes the selection |
 | Ctrl+Z, Ctrl+Y | undo, redo |
 | Esc | deselects, or else goes to Select |
 | G | turns **Snap to Grid** on or off, like the magnet button |
-| Shift while placing or dragging | puts the tiles on the grid, or off it when **Snap to Grid** is on |
+| + and - | make the circle of Spray larger or smaller |
+| Shift while placing, spraying or dragging | puts the tiles on the grid, or off it when **Snap to Grid** is on |
 | B | shows or hides the blocked cells |
 | R | shows or hides the [reference image](#trace-an-image) |
 
@@ -104,6 +106,23 @@ Saving a map whose objects changed draws these images again. So does a save afte
 The mapper never changes the fog blocks you wrote. Once its own two blocks are in the note, it never moves or rewrites them, so you can move them and change their depth, opacity or blend. The editor's preview shows that, and saving keeps it. Their IDs are 98 and 99 in every map, or the next free ones if a fog of yours has those.
 
 The Fog and Overlay script keeps fogs by ID. A fog stays on screen when the player goes to another map, until a fog with the same ID replaces it or `<no fog>` clears them all. In a map without the mapper that the player can enter from one with it, write `<no fog: 98, 99>` in the note to clear only these two.
+
+## Spray objects
+
+Spray fills an area with copies of one object, such as the trees of a forest.
+
+1. Select the tiles of a tree in the palette.
+2. Click the spray can on the toolbar, or press A. The mouse has a circle around it.
+3. Hold the button on the map, still or moving. Each copy goes to a random place in the circle.
+
+The last tool button opens a panel with two bars:
+
+- **Size** is how wide the circle is, 1 to 20 tiles. While the panel is open, the circle shows in the middle of the map view.
+- **Spacing** is how far apart the copies are, 50% to 300%. At 100% they can touch side by side, and each covers part of the one behind it. Less makes them overlap more.
+
+A place with no room left gets no more, so spraying an area again only fills its gaps. Copies also keep their distance from the objects that were there, except those less than half or more than twice as large. So you can spray flowers among trees.
+
+Each copy is an object like any other. **Undo** takes back everything from one press of the button to its release.
 
 ## Undo and redo
 
@@ -175,7 +194,7 @@ depth: 100
 
 ## Limits
 
-- Autotiles, the tiles of A1 to A4, can't be placed. They are for painting ground and walls on the grid; the mapper is for objects such as trees and bushes. The palette darkens them while Place is on.
+- Autotiles, the tiles of A1 to A4, can't be placed. They are for painting ground and walls on the grid; the mapper is for objects such as trees and bushes. The palette darkens them while Place or Spray is on.
 - Only fog layers with `move: 32` and `zoom: 100` are drawn, the ones fixed to the map. A layer that scrolls at its own speed has no fixed place in the editor.
 - Opacity and blend are drawn; hue and tone are not.
 - Images must be PNG.
