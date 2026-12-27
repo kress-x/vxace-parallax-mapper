@@ -1,6 +1,6 @@
 [package]
 name = "vxace-parallax-mapper"
-version = "0.4.0"
+version = "0.3.5"
 edition = "2021"
 license = "MIT"
 publish = false
